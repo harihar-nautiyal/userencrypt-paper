@@ -1,0 +1,7 @@
+name: userencrypt-paper
+version: '1.0-SNAPSHOT'
+main: com.hariharnautiyal.paper.userencrypt.Main
+api-version: '1.21'
+authors: [ Harihar Nautiyal ]
+description: UserEncrypt minecraft velocity plugin to prevent from username stealing in offline mode servers.
+website: https://harihar.site/projects/userencrypt
