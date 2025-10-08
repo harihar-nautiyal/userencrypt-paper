@@ -5,3 +5,7 @@ api-version: '1.21'
 authors: [ Harihar Nautiyal ]
 description: UserEncrypt minecraft velocity plugin to prevent from username stealing in offline mode servers.
 website: https://harihar.site/projects/userencrypt
+depend:
+  - ProtocolLib
+softdepend:
+  - floodgate

@@ -9,10 +9,35 @@ import com.comphenix.protocol.events.PacketEvent
 import com.comphenix.protocol.events.ListenerPriority
 import com.comphenix.protocol.PacketType
 import com.comphenix.protocol.wrappers.WrappedChatComponent
-import org.geysermc.floodgate.api.FloodgateApi
+import com.comphenix.protocol.wrappers.PlayerInfoData
 import java.sql.Connection
 import java.sql.DriverManager
 import java.io.File
+import java.util.UUID
+
+/**
+ * Safe wrapper for Floodgate
+ */
+object FloodgateSafe {
+    private val floodgateApi: Any? = try {
+        Class.forName("org.geysermc.floodgate.api.FloodgateApi")
+        org.geysermc.floodgate.api.FloodgateApi.getInstance()
+    } catch (_: Throwable) {
+        null
+    }
+
+    fun isAvailable(): Boolean = floodgateApi != null
+
+    fun isFloodgatePlayer(uuid: UUID): Boolean {
+        return try {
+            if (floodgateApi != null) {
+                (floodgateApi as org.geysermc.floodgate.api.FloodgateApi).isFloodgatePlayer(uuid)
+            } else false
+        } catch (_: Throwable) {
+            false
+        }
+    }
+}
 
 class Main: JavaPlugin() {
     lateinit var protocolManager: ProtocolManager
@@ -22,6 +47,7 @@ class Main: JavaPlugin() {
         dataFolder.mkdirs()
         aliasDB = AliasDatabase(this)
         protocolManager = ProtocolLibrary.getProtocolManager()
+
         protocolManager.addPacketListener(object : PacketAdapter(this, ListenerPriority.NORMAL,
             PacketType.Play.Server.PLAYER_INFO,
             PacketType.Play.Server.NAMED_ENTITY_SPAWN
@@ -32,17 +58,17 @@ class Main: JavaPlugin() {
                     PacketType.Play.Server.PLAYER_INFO -> {
                         val infoList = packet.playerInfoDataLists.read(0) ?: return
                         val newList = infoList.map { entry ->
-                            val profile = entry.profile
+                            val profile = entry.profile ?: return@map entry
                             val uuid = profile.uuid
                             val player = plugin.server.getPlayer(uuid)
+
                             if (player != null) {
-                                val floodgate = FloodgateApi.getInstance()
-                                if (floodgate != null && floodgate.isFloodgatePlayer(uuid)) {
-                                    entry
+                                if (FloodgateSafe.isFloodgatePlayer(uuid)) {
+                                    entry // don’t spoof Bedrock players
                                 } else {
                                     val alias = aliasDB.getAlias(player.name)
                                     val display = WrappedChatComponent.fromText(alias)
-                                    com.comphenix.protocol.wrappers.PlayerInfoData(
+                                    PlayerInfoData(
                                         entry.profileId,
                                         entry.latency,
                                         entry.isListed,
@@ -58,34 +84,33 @@ class Main: JavaPlugin() {
                         }
                         packet.playerInfoDataLists.write(0, newList)
                     }
+
                     PacketType.Play.Server.NAMED_ENTITY_SPAWN -> {
                         val u = packet.uuiDs.read(0)
                         val player = plugin.server.getPlayer(u)
                         if (player != null) {
-                            val floodgate = FloodgateApi.getInstance()
-                            if (floodgate != null && floodgate.isFloodgatePlayer(u)) {
-                                return
-                            }
+                            if (FloodgateSafe.isFloodgatePlayer(u)) return
                             val alias = aliasDB.getAlias(player.name)
                             val metadata = packet.watchableCollectionModifier.read(0)
                             metadata.forEach { mw ->
                                 when (mw.index) {
-                                    2 -> {
-                                        mw.value = WrappedChatComponent.fromText(alias).handle
-                                    }
-                                    3 -> {
-                                        mw.value = true
-                                    }
+                                    2 -> mw.value = WrappedChatComponent.fromText(alias).handle
+                                    3 -> mw.value = true
                                 }
                             }
                         }
                     }
-                    else -> {}
                 }
             }
         })
 
         server.pluginManager.registerEvents(PlayerJoinQuitListener(this), this)
+
+        if (FloodgateSafe.isAvailable()) {
+            logger.info("Hooked into Floodgate.")
+        } else {
+            logger.info("Floodgate not found — running in standalone mode.")
+        }
     }
 
     override fun onDisable() {
@@ -117,12 +142,10 @@ class AliasDatabase(val plugin: JavaPlugin) {
         val rs = query.executeQuery()
         if (rs.next()) {
             val existing = rs.getString("alias")
-            rs.close()
-            query.close()
+            rs.close(); query.close()
             return existing
         }
-        rs.close()
-        query.close()
+        rs.close(); query.close()
 
         var alias: String
         val existsStmt = conn.prepareStatement("SELECT original FROM aliases WHERE alias = ?")
@@ -132,7 +155,7 @@ class AliasDatabase(val plugin: JavaPlugin) {
             val ers = existsStmt.executeQuery()
             val conflict = ers.next()
             ers.close()
-        } while (existsStmt.resultSet?.next() == true)
+        } while (conflict)
         existsStmt.close()
 
         val insert = conn.prepareStatement("INSERT INTO aliases(original, alias) VALUES(?,?)")
@@ -154,8 +177,7 @@ class PlayerJoinQuitListener(val plugin: JavaPlugin) : Listener {
     @org.bukkit.event.EventHandler
     fun onPlayerJoin(event: org.bukkit.event.player.PlayerJoinEvent) {
         val player = event.player
-        val floodgate = FloodgateApi.getInstance()
-        if (floodgate != null && floodgate.isFloodgatePlayer(player.uniqueId)) return
+        if (FloodgateSafe.isFloodgatePlayer(player.uniqueId)) return
         val alias = (plugin as Main).aliasDB.getAlias(player.name)
         event.joinMessage = "$alias joined the game"
     }
@@ -163,8 +185,7 @@ class PlayerJoinQuitListener(val plugin: JavaPlugin) : Listener {
     @org.bukkit.event.EventHandler
     fun onPlayerQuit(event: org.bukkit.event.player.PlayerQuitEvent) {
         val player = event.player
-        val floodgate = FloodgateApi.getInstance()
-        if (floodgate != null && floodgate.isFloodgatePlayer(player.uniqueId)) return
+        if (FloodgateSafe.isFloodgatePlayer(player.uniqueId)) return
         val alias = (plugin as Main).aliasDB.getAlias(player.name)
         event.quitMessage = "$alias left the game"
     }
