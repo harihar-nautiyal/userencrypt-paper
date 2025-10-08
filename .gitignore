@@ -1,0 +1,26 @@
+# Gradle
+.gradle
+build
+
+# IntelliJ
+.idea
+*.iml
+*.ipr
+*.iws
+
+# Mac
+.DS_Store
+
+# Linux
+*~
+
+# Windows
+Thumbs.db
+
+# Build artifacts
+*.jar
+*.war
+*.ear
+
+# Log files
+*.log
